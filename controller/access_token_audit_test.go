@@ -88,11 +88,11 @@ func newAccessTokenTestRouter() *gin.Engine {
 	tokenRoute.GET("/catalog", GetAccessTokenCatalog)
 	tokenRoute.GET("/scopes", GetAccessTokenScopes)
 	tokenRoute.POST("", CreateAccessToken)
-	tokenRoute.PATCH("/:id", UpdateAccessToken)
-	tokenRoute.DELETE("/:id", DeleteAccessToken)
-	tokenRoute.DELETE("/legacy", RevokeLegacyAccessToken)
+	tokenRoute.POST("/:id/update", UpdateAccessToken)
+	tokenRoute.POST("/:id/delete", DeleteAccessToken)
+	tokenRoute.POST("/legacy/delete", RevokeLegacyAccessToken)
 	adminRoute := userRoute.Group("/", middleware.AdminAuth())
-	adminRoute.DELETE("/:id", DeleteUser)
+	adminRoute.POST("/:id/delete", DeleteUser)
 	return router
 }
 
@@ -188,7 +188,7 @@ func TestAccessTokenLifecycleAndLateRequests(t *testing.T) {
 	for _, credential := range []string{scoped, legacy} {
 		for _, endpoint := range []struct{ method, path string }{
 			{"GET", "/api/user/access_tokens"}, {"GET", "/api/user/access_tokens/catalog"}, {"GET", "/api/user/access_tokens/scopes"}, {"POST", "/api/user/access_tokens"},
-			{"PATCH", tokenPath}, {"DELETE", tokenPath}, {"DELETE", "/api/user/access_tokens/legacy"},
+			{"POST", tokenPath + "/update"}, {"POST", tokenPath + "/delete"}, {"POST", "/api/user/access_tokens/legacy/delete"},
 		} {
 			response := accessTokenRequest(router, endpoint.method, endpoint.path, credential, "", `{"name":"renamed","scopes":["profile:read"],"expires_at":0}`)
 			assert.Equal(t, http.StatusForbidden, response.Code, endpoint.method+" "+endpoint.path)
@@ -219,25 +219,25 @@ func TestAccessTokenLifecycleAndLateRequests(t *testing.T) {
 	require.NoError(t, model.DB.Create(other).Error)
 	otherRaw, otherToken := createScopedAccessToken(t, other.Id, 0, "profile:read")
 	otherProof := issueAccessTokenRevokeProof(t, identity, service.AccessTokenRevokeContext{TokenID: otherToken.Id})
-	response = accessTokenRequest(router, "DELETE", fmt.Sprintf("/api/user/access_tokens/%d", otherToken.Id), browser, otherProof, "")
+	response = accessTokenRequest(router, "POST", fmt.Sprintf("/api/user/access_tokens/%d/delete", otherToken.Id), browser, otherProof, "")
 	assert.Equal(t, http.StatusNotFound, response.Code)
 	assert.Contains(t, response.Body.String(), `"code":"ACCESS_TOKEN_NOT_FOUND"`)
 	assert.Equal(t, http.StatusOK, accessTokenRequest(router, "GET", "/api/user/self", otherRaw, "", "").Code)
 
 	// A revoke proof names one target and is not spent on another one.
 	proof := issueAccessTokenRevokeProof(t, identity, service.AccessTokenRevokeContext{TokenID: scopedToken.Id})
-	response = accessTokenRequest(router, "DELETE", "/api/user/access_tokens/legacy", browser, proof, "")
+	response = accessTokenRequest(router, "POST", "/api/user/access_tokens/legacy/delete", browser, proof, "")
 	assert.Contains(t, response.Body.String(), `"code":"SECURITY_PROOF_CONTEXT_MISMATCH"`)
 	assert.Equal(t, http.StatusOK, accessTokenRequest(router, "GET", "/api/user/self", legacy, "", "").Code)
-	response = accessTokenRequest(router, "DELETE", tokenPath, browser, proof, "")
+	response = accessTokenRequest(router, "POST", tokenPath+"/delete", browser, proof, "")
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	assert.Equal(t, http.StatusUnauthorized, accessTokenRequest(router, "GET", "/api/user/self", scoped, "", "").Code)
-	response = accessTokenRequest(router, "DELETE", tokenPath, browser, proof, "")
+	response = accessTokenRequest(router, "POST", tokenPath+"/delete", browser, proof, "")
 	assert.Equal(t, http.StatusNotFound, response.Code)
 	assert.Contains(t, response.Body.String(), `"code":"ACCESS_TOKEN_NOT_FOUND"`)
 
 	legacyProof := issueAccessTokenRevokeProof(t, identity, service.AccessTokenRevokeContext{Legacy: true})
-	response = accessTokenRequest(router, "DELETE", "/api/user/access_tokens/legacy", browser, legacyProof, "")
+	response = accessTokenRequest(router, "POST", "/api/user/access_tokens/legacy/delete", browser, legacyProof, "")
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	assert.Equal(t, http.StatusUnauthorized, accessTokenRequest(router, "GET", "/api/user/self", legacy, "", "").Code)
 	response = accessTokenRequest(router, "GET", "/api/user/access_tokens", browser, "", "")
@@ -258,7 +258,7 @@ func TestAccessTokenLifecycleAndLateRequests(t *testing.T) {
 	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &listed))
 	assert.Nil(t, listed.Data.Legacy)
 	legacyProof = issueAccessTokenRevokeProof(t, identity, service.AccessTokenRevokeContext{Legacy: true})
-	response = accessTokenRequest(router, "DELETE", "/api/user/access_tokens/legacy", browser, legacyProof, "")
+	response = accessTokenRequest(router, "POST", "/api/user/access_tokens/legacy/delete", browser, legacyProof, "")
 	assert.Equal(t, http.StatusNotFound, response.Code)
 	response = accessTokenRequest(router, "GET", "/api/user/self", legacy, "", "")
 	assert.Equal(t, http.StatusUnauthorized, response.Code)
