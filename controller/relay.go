@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/pkg/langfuse"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
@@ -92,9 +93,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	var relayInfo *relaycommon.RelayInfo
 	var ingressRecord []relaycommon.RequestPluginRecord
-	// Registered first so that it runs last: the request plugins' report
-	// hooks receive the request once the client has the whole response and
-	// the request has settled.
+	// Registered first so that it runs last: the trace ends once the request
+	// has settled and the report hooks have run.
+	trace := langfuse.StartRequest(c, relayFormat)
+	defer func() {
+		trace.Finish(c, relayInfo, newAPIError, settledUsage(c))
+	}()
+	// Registered before the response is written, so that it runs after it: the
+	// request plugins' report hooks receive the request once the client has
+	// the whole response and the request has settled.
 	defer func() {
 		requestplugin.Report(c, relayFormat, relayInfo, ingressRecord, newAPIError)
 	}()
@@ -231,6 +238,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// The request plugins' reply checks read the answer this attempt
 		// writes; without a reply instance nothing changes.
 		finishReply := requestplugin.Reply(c, relayFormat, relayInfo)
+		attempt := trace.StartAttempt()
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:
 			newAPIError = relay.WssHelper(c, relayInfo)
@@ -244,6 +252,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		finishReply()
 
 		if newAPIError == nil {
+			attempt.Finish(c, relayInfo, nil, settledUsage(c), true)
 			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
 			relayInfo.LastError = nil
 			return
@@ -255,6 +264,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		decision := service.DecideRelayRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry())
 		service.RecordPolicyFailure(c, channel.Id, newAPIError, decision)
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, relayInfo)
+		attempt.Finish(c, relayInfo, newAPIError, settledUsage(c), decision.Action != "retry")
 
 		if decision.Action != "retry" {
 			break
@@ -265,6 +275,21 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	if len(useChannel) > 1 {
 		retryLogStr := common.LogText("retry: %s", strings.Trim(strings.Join(strings.Fields(fmt.Sprint(useChannel)), "->"), "[]"))
 		logger.LogInfo(c, retryLogStr)
+	}
+}
+
+// settledUsage is what the request settled, as its consume log recorded it;
+// zero while it has not settled.
+func settledUsage(c *gin.Context) langfuse.Usage {
+	params, ok := common.GetContextKeyType[*model.RecordConsumeLogParams](c, constant.ContextKeyConsumeLog)
+	if !ok || params == nil {
+		return langfuse.Usage{}
+	}
+	return langfuse.Usage{
+		PromptTokens:     params.PromptTokens,
+		CompletionTokens: params.CompletionTokens,
+		Quota:            params.Quota,
+		Other:            params.Other.Snapshot(),
 	}
 }
 

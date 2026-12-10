@@ -398,6 +398,24 @@ export type OperationsSettings = {
   'perf_metrics_setting.flush_interval': number
   'perf_metrics_setting.bucket_time': 'hour' | 'minute' | '5min'
   'perf_metrics_setting.retention_days': number
+  LangfuseKeyConfigured: boolean
+  'langfuse_setting.enabled': boolean
+  'langfuse_setting.host': string
+  'langfuse_setting.ingestion_version': number
+  'langfuse_setting.project_id': string
+  'langfuse_setting.sample_ratio': number
+  'langfuse_setting.include_user_id': boolean
+  'langfuse_setting.capture_content': boolean
+  'langfuse_setting.capture_content_on_error': boolean
+  'langfuse_setting.max_request_bytes': number
+  'langfuse_setting.max_response_bytes': number
+  'langfuse_setting.redact_media': boolean
+  'langfuse_setting.content_budget_mb': number
+  'langfuse_setting.environment': string
+  'langfuse_setting.release': string
+  'langfuse_setting.tags': string
+  'langfuse_setting.batch_timeout_ms': number
+  'langfuse_setting.max_queue_size': number
 }
 
 export type SecuritySettings = {

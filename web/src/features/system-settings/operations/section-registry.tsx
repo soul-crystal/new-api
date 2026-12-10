@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { SystemBehaviorSection } from '../general/system-behavior-section'
 import { EmailSettingsSection } from '../integrations/email-settings-section'
+import { LangfuseSettingsSection } from '../integrations/langfuse-settings-section'
 import { MonitoringSettingsSection } from '../integrations/monitoring-settings-section'
 import { WorkerSettingsSection } from '../integrations/worker-settings-section'
 import { LogSettingsSection } from '../maintenance/log-settings-section'
@@ -54,6 +55,47 @@ const OPERATIONS_SECTIONS = [
             settings['perf_metrics_setting.bucket_time'] ?? 'hour',
           'perf_metrics_setting.retention_days':
             settings['perf_metrics_setting.retention_days'] ?? 0,
+        }}
+      />
+    ),
+  },
+  {
+    id: 'langfuse',
+    titleKey: 'Langfuse tracing',
+    build: (settings: OperationsSettings) => (
+      <LangfuseSettingsSection
+        keyConfigured={settings.LangfuseKeyConfigured}
+        defaultValues={{
+          'langfuse_setting.enabled': settings['langfuse_setting.enabled'],
+          'langfuse_setting.host': settings['langfuse_setting.host'],
+          'langfuse_setting.ingestion_version':
+            settings['langfuse_setting.ingestion_version'],
+          'langfuse_setting.project_id':
+            settings['langfuse_setting.project_id'],
+          'langfuse_setting.sample_ratio':
+            settings['langfuse_setting.sample_ratio'],
+          'langfuse_setting.include_user_id':
+            settings['langfuse_setting.include_user_id'],
+          'langfuse_setting.capture_content':
+            settings['langfuse_setting.capture_content'],
+          'langfuse_setting.capture_content_on_error':
+            settings['langfuse_setting.capture_content_on_error'],
+          'langfuse_setting.max_request_bytes':
+            settings['langfuse_setting.max_request_bytes'],
+          'langfuse_setting.max_response_bytes':
+            settings['langfuse_setting.max_response_bytes'],
+          'langfuse_setting.redact_media':
+            settings['langfuse_setting.redact_media'],
+          'langfuse_setting.content_budget_mb':
+            settings['langfuse_setting.content_budget_mb'],
+          'langfuse_setting.environment':
+            settings['langfuse_setting.environment'],
+          'langfuse_setting.release': settings['langfuse_setting.release'],
+          'langfuse_setting.tags': settings['langfuse_setting.tags'],
+          'langfuse_setting.batch_timeout_ms':
+            settings['langfuse_setting.batch_timeout_ms'],
+          'langfuse_setting.max_queue_size':
+            settings['langfuse_setting.max_queue_size'],
         }}
       />
     ),

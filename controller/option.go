@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/console_setting"
+	"github.com/QuantumNous/new-api/setting/langfuse_setting"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -89,6 +90,11 @@ func GetOptions(c *gin.Context) {
 		if k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" || k == "ResendKeyConfigured" {
 			continue
 		}
+		// The Langfuse keys end in a lowercase "key", which the suffix check
+		// below does not catch.
+		if k == langfuse_setting.OptionKeyPrefix+"public_key" || k == langfuse_setting.OptionKeyPrefix+"secret_key" {
+			continue
+		}
 		value := common.Interface2String(v)
 		isSensitiveKey := strings.HasSuffix(k, "Token") ||
 			strings.HasSuffix(k, "Secret") ||
@@ -109,6 +115,9 @@ func GetOptions(c *gin.Context) {
 	}
 	options = append(options, &model.Option{
 		Key: "ResendKeyConfigured", Value: strconv.FormatBool(strings.TrimSpace(common.OptionMap["ResendApiKey"]) != ""),
+	})
+	options = append(options, &model.Option{
+		Key: langfuse_setting.KeyConfiguredOptionKey, Value: strconv.FormatBool(langfuse_setting.GetSetting().CredentialsConfigured()),
 	})
 	common.OptionMapRWMutex.Unlock()
 	// Display the same effective expressions used by pricing and settlement,
@@ -244,6 +253,14 @@ func UpdateOption(c *gin.Context) {
 		if option.Value == "true" && common.LinuxDOClientId == "" {
 			common.ApiErrorT(c, "Cannot enable {{provider}}. Enter the {{provider}} Client ID and Client Secret first.", map[string]any{"provider": "LinuxDO OAuth"})
 			return
+		}
+	case langfuse_setting.OptionKeyPrefix + "enabled":
+		if option.Value == "true" {
+			current := langfuse_setting.GetSetting()
+			if strings.TrimSpace(current.Host) == "" || !current.CredentialsConfigured() {
+				common.ApiErrorT(c, "Cannot enable Langfuse export. Enter the host and the API keys first.")
+				return
+			}
 		}
 	case "EmailDomainRestrictionEnabled":
 		if option.Value == "true" && len(common.EmailDomainWhitelist) == 0 {
