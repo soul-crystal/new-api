@@ -343,7 +343,7 @@ func GetTaskPluginGatewayID() (string, error) {
 		return "", err
 	}
 	candidate := Option{Key: TaskPluginGatewayIDKey, Value: hex.EncodeToString(random)}
-	if err = DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&candidate).Error; err != nil {
+	if err = DB.Clauses(ConflictClauses(clause.OnConflict{DoNothing: true})...).Create(&candidate).Error; err != nil {
 		return "", err
 	}
 	option = Option{}
