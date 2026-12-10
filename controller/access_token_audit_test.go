@@ -432,14 +432,14 @@ func TestAccessTokenUpdateRenamesFreelyAndChangesGrantOnlyWithProof(t *testing.T
 	require.NoError(t, model.DB.Create(other).Error)
 	_, otherToken := createScopedAccessToken(t, other.Id, 0, "profile:read")
 
-	response := accessTokenRequest(router, "PATCH", tokenPath, browser, "", `{"name":" renamed "}`)
+	response := accessTokenRequest(router, "POST", tokenPath+"/update", browser, "", `{"name":" renamed "}`)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	stored, err := model.GetUserAccessToken(user.Id, token.Id)
 	require.NoError(t, err)
 	assert.Equal(t, "renamed", stored.Name)
 	assert.Equal(t, []string{"profile:read"}, stored.GetScopes(), "a rename keeps the grant")
 
-	response = accessTokenRequest(router, "PATCH", tokenPath, browser, "", `{"name":"ci","scopes":["usage:read"]}`)
+	response = accessTokenRequest(router, "POST", tokenPath+"/update", browser, "", `{"name":"ci","scopes":["usage:read"]}`)
 	assert.Equal(t, http.StatusForbidden, response.Code)
 	assert.Contains(t, response.Body.String(), `"code":"SECURITY_PROOF_REQUIRED"`)
 
@@ -448,15 +448,15 @@ func TestAccessTokenUpdateRenamesFreelyAndChangesGrantOnlyWithProof(t *testing.T
 		name, path, body, proof, code string
 		status                        int
 	}{
-		{"permission the owner lacks", tokenPath, `{"name":"ci","scopes":["channel:sensitive_write"]}`, issueAccessTokenUpdateProof(t, identity, token.Id, "channel:sensitive_write"), "ACCESS_TOKEN_SCOPE_FORBIDDEN", http.StatusBadRequest},
-		{"empty grant", tokenPath, `{"name":"ci","scopes":[]}`, issueAccessTokenUpdateProof(t, identity, token.Id, "profile:read"), "ACCESS_TOKEN_SCOPE_INVALID", http.StatusBadRequest},
-		{"another user's token", fmt.Sprintf("/api/user/access_tokens/%d", otherToken.Id), `{"name":"ci","scopes":["usage:read"]}`, issueAccessTokenUpdateProof(t, identity, otherToken.Id, "usage:read"), "ACCESS_TOKEN_NOT_FOUND", http.StatusNotFound},
-		{"proof for another token", tokenPath, `{"name":"ci","scopes":["usage:read"]}`, issueAccessTokenUpdateProof(t, identity, otherToken.Id, "usage:read"), "SECURITY_PROOF_CONTEXT_MISMATCH", http.StatusForbidden},
-		{"proof for another grant", tokenPath, `{"name":"ci","scopes":["usage:read"]}`, issueAccessTokenUpdateProof(t, identity, token.Id, "profile:read"), "SECURITY_PROOF_CONTEXT_MISMATCH", http.StatusForbidden},
-		{"creation proof", tokenPath, `{"name":"ci","scopes":["usage:read"]}`, generateProof, "SECURITY_PROOF_SCOPE_MISMATCH", http.StatusForbidden},
+		{"permission the owner lacks", tokenPath + "/update", `{"name":"ci","scopes":["channel:sensitive_write"]}`, issueAccessTokenUpdateProof(t, identity, token.Id, "channel:sensitive_write"), "ACCESS_TOKEN_SCOPE_FORBIDDEN", http.StatusBadRequest},
+		{"empty grant", tokenPath + "/update", `{"name":"ci","scopes":[]}`, issueAccessTokenUpdateProof(t, identity, token.Id, "profile:read"), "ACCESS_TOKEN_SCOPE_INVALID", http.StatusBadRequest},
+		{"another user's token", fmt.Sprintf("/api/user/access_tokens/%d/update", otherToken.Id), `{"name":"ci","scopes":["usage:read"]}`, issueAccessTokenUpdateProof(t, identity, otherToken.Id, "usage:read"), "ACCESS_TOKEN_NOT_FOUND", http.StatusNotFound},
+		{"proof for another token", tokenPath + "/update", `{"name":"ci","scopes":["usage:read"]}`, issueAccessTokenUpdateProof(t, identity, otherToken.Id, "usage:read"), "SECURITY_PROOF_CONTEXT_MISMATCH", http.StatusForbidden},
+		{"proof for another grant", tokenPath + "/update", `{"name":"ci","scopes":["usage:read"]}`, issueAccessTokenUpdateProof(t, identity, token.Id, "profile:read"), "SECURITY_PROOF_CONTEXT_MISMATCH", http.StatusForbidden},
+		{"creation proof", tokenPath + "/update", `{"name":"ci","scopes":["usage:read"]}`, generateProof, "SECURITY_PROOF_SCOPE_MISMATCH", http.StatusForbidden},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			response := accessTokenRequest(router, "PATCH", test.path, browser, test.proof, test.body)
+			response := accessTokenRequest(router, "POST", test.path, browser, test.proof, test.body)
 			assert.Equal(t, test.status, response.Code)
 			assert.Contains(t, response.Body.String(), `"code":"`+test.code+`"`)
 			var consumed int64
@@ -472,14 +472,14 @@ func TestAccessTokenUpdateRenamesFreelyAndChangesGrantOnlyWithProof(t *testing.T
 	assert.Equal(t, http.StatusOK, accessTokenRequest(router, "GET", "/api/user/self", raw, "", "").Code)
 	// The proof binds the grant as a set, so its order and repeats do not matter.
 	widenProof := issueAccessTokenUpdateProof(t, identity, token.Id, "usage:read", "profile:read", "profile:read")
-	response = accessTokenRequest(router, "PATCH", tokenPath, browser, widenProof, `{"name":"ci","scopes":["profile:read","usage:read"]}`)
+	response = accessTokenRequest(router, "POST", tokenPath+"/update", browser, widenProof, `{"name":"ci","scopes":["profile:read","usage:read"]}`)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	stored, err = model.GetUserAccessToken(user.Id, token.Id)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"profile:read", "usage:read"}, stored.GetScopes())
 
 	proof := issueAccessTokenUpdateProof(t, identity, token.Id, "usage:read")
-	response = accessTokenRequest(router, "PATCH", tokenPath, browser, proof, `{"name":"ci","scopes":["usage:read"," usage:read"]}`)
+	response = accessTokenRequest(router, "POST", tokenPath+"/update", browser, proof, `{"name":"ci","scopes":["usage:read"," usage:read"]}`)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	var updated struct {
 		Data struct {
@@ -493,7 +493,7 @@ func TestAccessTokenUpdateRenamesFreelyAndChangesGrantOnlyWithProof(t *testing.T
 	response = accessTokenRequest(router, "GET", "/api/user/self", raw, "", "")
 	assert.Equal(t, http.StatusForbidden, response.Code, "a narrowed grant applies to the next request")
 	assert.Contains(t, response.Body.String(), `"code":"ACCESS_TOKEN_SCOPE_DENIED"`)
-	response = accessTokenRequest(router, "PATCH", tokenPath, browser, proof, `{"name":"ci","scopes":["usage:read"]}`)
+	response = accessTokenRequest(router, "POST", tokenPath+"/update", browser, proof, `{"name":"ci","scopes":["usage:read"]}`)
 	assert.Contains(t, response.Body.String(), `"code":"SECURITY_PROOF_CONSUMED"`)
 
 	var audits []model.AuditLog
