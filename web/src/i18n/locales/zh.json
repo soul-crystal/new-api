@@ -7835,7 +7835,7 @@
     "The stored key is never sent back to the console.": "已保存的密钥不会回传给控制台。",
     "Export prompts and completions": "导出提示词与回复内容",
     "Also export failed requests": "同时导出失败的请求",
-    "Replace inline media": "替换内联媒体",
+    "Drop inline media": "丢弃内联媒体",
     "Export user and token names": "导出用户与令牌名称",
     "Prompts and completions leave this deployment when exported. Turn the export on only for a Langfuse instance you trust.": "导出后，提示词与回复内容会离开本部署。仅在您信任的 Langfuse 实例上开启导出。",
     "Prompt size limit (bytes)": "提示词大小上限（字节）",

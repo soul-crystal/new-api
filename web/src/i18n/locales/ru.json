@@ -7835,7 +7835,7 @@
     "The stored key is never sent back to the console.": "Сохранённый ключ никогда не возвращается в консоль.",
     "Export prompts and completions": "Экспортировать промпты и ответы",
     "Also export failed requests": "Экспортировать и неуспешные запросы",
-    "Replace inline media": "Заменять встроенные медиа",
+    "Drop inline media": "Удалять встроенные медиа",
     "Export user and token names": "Экспортировать имена пользователей и токенов",
     "Prompts and completions leave this deployment when exported. Turn the export on only for a Langfuse instance you trust.": "После экспорта промпты и ответы покидают этот контур. Включайте экспорт только для доверенного экземпляра Langfuse.",
     "Prompt size limit (bytes)": "Ограничение размера промпта (байт)",

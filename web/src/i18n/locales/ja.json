@@ -7835,7 +7835,7 @@
     "The stored key is never sent back to the console.": "保存済みのキーがコンソールに返されることはありません。",
     "Export prompts and completions": "プロンプトと応答をエクスポート",
     "Also export failed requests": "失敗したリクエストもエクスポート",
-    "Replace inline media": "インラインメディアを置換",
+    "Drop inline media": "インラインメディアを削除",
     "Export user and token names": "ユーザー名とトークン名をエクスポート",
     "Prompts and completions leave this deployment when exported. Turn the export on only for a Langfuse instance you trust.": "エクスポートすると、プロンプトと応答はこのデプロイメントの外に出ます。信頼できる Langfuse インスタンスでのみ有効にしてください。",
     "Prompt size limit (bytes)": "プロンプトサイズ上限（バイト）",

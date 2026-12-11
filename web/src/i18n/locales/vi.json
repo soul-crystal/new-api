@@ -7835,7 +7835,7 @@
     "The stored key is never sent back to the console.": "Khóa đã lưu không bao giờ được gửi lại cho bảng điều khiển.",
     "Export prompts and completions": "Xuất prompt và câu trả lời",
     "Also export failed requests": "Xuất cả yêu cầu thất bại",
-    "Replace inline media": "Thay thế media nội tuyến",
+    "Drop inline media": "Loại bỏ media nội tuyến",
     "Export user and token names": "Xuất tên người dùng và token",
     "Prompts and completions leave this deployment when exported. Turn the export on only for a Langfuse instance you trust.": "Sau khi xuất, prompt và câu trả lời sẽ rời khỏi triển khai này. Chỉ bật xuất cho một Langfuse mà bạn tin cậy.",
     "Prompt size limit (bytes)": "Giới hạn kích thước prompt (byte)",

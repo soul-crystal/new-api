@@ -7835,7 +7835,7 @@
     "The stored key is never sent back to the console.": "La clé enregistrée n'est jamais renvoyée à la console.",
     "Export prompts and completions": "Exporter les prompts et les réponses",
     "Also export failed requests": "Exporter aussi les requêtes échouées",
-    "Replace inline media": "Remplacer les médias intégrés",
+    "Drop inline media": "Supprimer les médias intégrés",
     "Export user and token names": "Exporter les noms d'utilisateur et de jeton",
     "Prompts and completions leave this deployment when exported. Turn the export on only for a Langfuse instance you trust.": "Une fois exportés, les prompts et les réponses quittent ce déploiement. N'activez l'export que pour une instance Langfuse de confiance.",
     "Prompt size limit (bytes)": "Limite de taille du prompt (octets)",

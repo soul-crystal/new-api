@@ -244,6 +244,18 @@ func TestRedactMediaDropsMediaParts(t *testing.T) {
 	}
 }
 
+func TestMediaIsKeptWithoutRedaction(t *testing.T) {
+	body := []byte(`{"messages":[{"content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}]}`)
+
+	input, inputMedia := RequestView(body, false)
+	assert.Equal(t, string(body), input)
+	assert.Zero(t, inputMedia.Count)
+
+	output, outputMedia := OutputView(types.RelayFormatOpenAI, "application/json", body, false, false)
+	assert.Equal(t, string(body), output)
+	assert.Zero(t, outputMedia.Count)
+}
+
 func TestModelParameters(t *testing.T) {
 	assert.Equal(t, `{"stream":true,"temperature":0.7,"top_p":1}`,
 		ModelParameters([]byte(`{"model":"gpt-4o","temperature":0.7,"top_p":1,"stream":true}`)))

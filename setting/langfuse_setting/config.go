@@ -47,7 +47,8 @@ type LangfuseSetting struct {
 	MaxRequestBytes int `json:"max_request_bytes"`
 	// MaxResponseBytes is how much of the response a trace keeps.
 	MaxResponseBytes int `json:"max_response_bytes"`
-	// RedactMedia replaces inline base64 media with a placeholder.
+	// RedactMedia drops the parts that carry inline base64 media, instead of
+	// exporting the payload.
 	RedactMedia bool `json:"redact_media"`
 	// ContentBudgetMB bounds the captured content waiting to be exported.
 	ContentBudgetMB int `json:"content_budget_mb"`

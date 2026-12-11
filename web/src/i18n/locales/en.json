@@ -7835,7 +7835,7 @@
     "The stored key is never sent back to the console.": "The stored key is never sent back to the console.",
     "Export prompts and completions": "Export prompts and completions",
     "Also export failed requests": "Also export failed requests",
-    "Replace inline media": "Replace inline media",
+    "Drop inline media": "Drop inline media",
     "Export user and token names": "Export user and token names",
     "Prompts and completions leave this deployment when exported. Turn the export on only for a Langfuse instance you trust.": "Prompts and completions leave this deployment when exported. Turn the export on only for a Langfuse instance you trust.",
     "Prompt size limit (bytes)": "Prompt size limit (bytes)",

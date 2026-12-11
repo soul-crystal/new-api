@@ -449,7 +449,7 @@ export function LangfuseSettingsSection({
               render={({ field }) => (
                 <SettingsSwitchItem>
                   <SettingsSwitchContent>
-                    <FormLabel>{t('Replace inline media')}</FormLabel>
+                    <FormLabel>{t('Drop inline media')}</FormLabel>
                   </SettingsSwitchContent>
                   <FormControl>
                     <Switch
