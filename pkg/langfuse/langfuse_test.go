@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -113,7 +114,8 @@ func TestOutputViewReassemblesStreams(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			assert.Equal(t, test.expected, OutputView(test.format, "text/event-stream", []byte(test.stream), false, true))
+			view, _ := OutputView(test.format, "text/event-stream", []byte(test.stream), false, true)
+			assert.Equal(t, test.expected, view)
 		})
 	}
 }
@@ -122,7 +124,8 @@ func TestOutputViewDropsCutEvent(t *testing.T) {
 	// The stream was cut inside its last event, which never ended.
 	stream := "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n" +
 		"data: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}"
-	assert.Equal(t, `{"content":"Hel"}`, OutputView(types.RelayFormatOpenAI, "text/event-stream", []byte(stream), true, true))
+	view, _ := OutputView(types.RelayFormatOpenAI, "text/event-stream", []byte(stream), true, true)
+	assert.Equal(t, `{"content":"Hel"}`, view)
 }
 
 func TestOutputViewOfWholeResponse(t *testing.T) {
@@ -140,66 +143,103 @@ func TestOutputViewOfWholeResponse(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			assert.Equal(t, test.expected, OutputView(types.RelayFormatOpenAI, test.contentType, []byte(test.body), false, true))
+			view, _ := OutputView(types.RelayFormatOpenAI, test.contentType, []byte(test.body), false, true)
+			assert.Equal(t, test.expected, view)
 		})
 	}
 }
 
 func TestRequestView(t *testing.T) {
-	assert.Equal(t, `{"model":"gpt-4o"}`, RequestView([]byte(`{"model":"gpt-4o"}`), true))
-	assert.Empty(t, RequestView([]byte("not json"), true))
-	assert.Empty(t, RequestView(nil, true))
+	view, media := RequestView([]byte(`{"model":"gpt-4o"}`), true)
+	assert.Equal(t, `{"model":"gpt-4o"}`, view)
+	assert.Zero(t, media.Count)
+
+	invalid, _ := RequestView([]byte("not json"), true)
+	assert.Empty(t, invalid)
+
+	none, _ := RequestView(nil, true)
+	assert.Empty(t, none)
 }
 
-func TestRedactMedia(t *testing.T) {
+func TestRedactMediaDropsMediaParts(t *testing.T) {
 	tests := []struct {
 		name     string
 		body     string
 		expected string
 		count    int
+		bytes    int
 	}{
 		{
-			name:     "data url",
+			name:     "openai image part",
 			body:     `{"messages":[{"content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}]}`,
-			expected: `{"messages":[{"content":[{"type":"image_url","image_url":{"url":"[media:image/png]"}}]}]}`,
+			expected: `{"messages":[{"content":[]}]}`,
 			count:    1,
+			bytes:    3,
 		},
 		{
 			name:     "claude source",
 			body:     `{"source":{"type":"base64","media_type":"image/jpeg","data":"AAAA"}}`,
-			expected: `{"source":{"type":"base64","media_type":"image/jpeg","data":"[media:image/jpeg]"}}`,
+			expected: `{}`,
 			count:    1,
+			bytes:    3,
 		},
 		{
 			name:     "gemini inline data",
 			body:     `{"inlineData":{"mimeType":"image/png","data":"AAAA"}}`,
-			expected: `{"inlineData":{"mimeType":"image/png","data":"[media:image/png]"}}`,
+			expected: `{}`,
 			count:    1,
+			bytes:    3,
 		},
 		{
 			name:     "input audio",
 			body:     `{"input_audio":{"format":"wav","data":"AAAA"}}`,
-			expected: `{"input_audio":{"format":"wav","data":"[media:wav]"}}`,
+			expected: `{}`,
 			count:    1,
+			bytes:    3,
 		},
 		{
 			name:     "generated image",
 			body:     `{"data":[{"b64_json":"AAAA"}]}`,
-			expected: `{"data":[{"b64_json":"[media:image]"}]}`,
+			expected: `{"data":[]}`,
 			count:    1,
+			bytes:    3,
+		},
+		{
+			name: "a message keeps its text",
+			body: `{"messages":[{"role":"user","content":[{"type":"text","text":"hi"},` +
+				`{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}]}`,
+			expected: `{"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}`,
+			count:    1,
+			bytes:    3,
+		},
+		{
+			name:     "a data url outside a media part",
+			body:     `{"role":"user","content":"data:image/png;base64,AAAA"}`,
+			expected: `{"role":"user"}`,
+			count:    1,
+			bytes:    3,
+		},
+		{
+			name:     "an image url is not media",
+			body:     `{"image_url":{"url":"https://example.com/a.png"}}`,
+			expected: `{"image_url":{"url":"https://example.com/a.png"}}`,
+			count:    0,
+			bytes:    0,
 		},
 		{
 			name:     "no media",
 			body:     `{"messages":[{"content":"hello"}]}`,
 			expected: `{"messages":[{"content":"hello"}]}`,
 			count:    0,
+			bytes:    0,
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			view, replaced := redactMedia([]byte(test.body))
+			view, media := redactMedia([]byte(test.body))
 			assert.Equal(t, test.expected, string(view))
-			assert.Equal(t, test.count, replaced)
+			assert.Equal(t, MediaInfo{Count: test.count, Bytes: test.bytes}, media)
+			assert.True(t, gjson.ValidBytes(view), "the redacted body stays valid JSON")
 		})
 	}
 }

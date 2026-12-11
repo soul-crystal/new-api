@@ -220,7 +220,7 @@ func (t *Trace) setInput(span trace.Span, c *gin.Context, apiErr *types.NewAPIEr
 	if !t.contentEnabled(apiErr) {
 		return
 	}
-	input := RequestView(t.requestBody(c), t.setting.RedactMedia)
+	input, media := RequestView(t.requestBody(c), t.setting.RedactMedia)
 	if input == "" {
 		return
 	}
@@ -228,6 +228,7 @@ func (t *Trace) setInput(span trace.Span, c *gin.Context, apiErr *types.NewAPIEr
 		span.SetAttributes(attribute.String("langfuse.observation.metadata.content_dropped", "true"))
 		return
 	}
+	setMediaAttributes(span, media)
 	span.SetAttributes(attribute.String(attrInput, input))
 }
 
@@ -240,7 +241,7 @@ func (t *Trace) setOutput(span trace.Span, c *gin.Context, apiErr *types.NewAPIE
 		return
 	}
 	truncated := written > int64(len(kept))
-	output := OutputView(t.format, c.Writer.Header().Get("Content-Type"), kept, truncated, t.setting.RedactMedia)
+	output, media := OutputView(t.format, c.Writer.Header().Get("Content-Type"), kept, truncated, t.setting.RedactMedia)
 	if output == "" {
 		return
 	}
@@ -251,7 +252,20 @@ func (t *Trace) setOutput(span trace.Span, c *gin.Context, apiErr *types.NewAPIE
 	if truncated {
 		span.SetAttributes(attribute.String("langfuse.observation.metadata.output_truncated", "true"))
 	}
+	setMediaAttributes(span, media)
 	span.SetAttributes(attribute.String(attrOutput, output))
+}
+
+// setMediaAttributes records the inline media the redaction removed, so that
+// a prompt without its images still says that it had some.
+func setMediaAttributes(span trace.Span, media MediaInfo) {
+	if media.Count == 0 {
+		return
+	}
+	span.SetAttributes(
+		attribute.String("langfuse.observation.metadata.media_count", strconv.Itoa(media.Count)),
+		attribute.String("langfuse.observation.metadata.media_bytes", strconv.Itoa(media.Bytes)),
+	)
 }
 
 // usageAttributes are the token counts and the cost of a settled request.

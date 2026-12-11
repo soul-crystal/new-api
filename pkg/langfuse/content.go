@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"mime"
 	"slices"
 	"strings"
@@ -23,26 +22,33 @@ var modelParameterNames = []string{
 	"frequency_penalty", "seed", "stop", "reasoning_effort",
 }
 
-// RequestView is the prompt of a call: the client body as JSON text, with
-// its inline media replaced by placeholders when redact is set. It is empty
-// for a body that is not JSON.
-func RequestView(body []byte, redact bool) string {
+// MediaInfo is the inline media a redaction removed from a body.
+type MediaInfo struct {
+	Count int
+	Bytes int
+}
+
+// RequestView is the prompt of a call: the client body as JSON text, without
+// the parts that carry inline media when redact is set. It is empty for a
+// body that is not JSON.
+func RequestView(body []byte, redact bool) (string, MediaInfo) {
 	if len(body) == 0 || !gjson.ValidBytes(body) {
-		return ""
+		return "", MediaInfo{}
 	}
 	if redact {
-		body, _ = redactMedia(body)
+		redacted, info := redactMedia(body)
+		return string(redacted), info
 	}
-	return string(body)
+	return string(body), MediaInfo{}
 }
 
 // OutputView is the completion of a call as JSON text: a stream response is
 // reassembled into the message the client received, any other response is
 // its body. truncated marks a response longer than the captured bytes. It is
 // empty for a response that holds no text.
-func OutputView(format types.RelayFormat, contentType string, body []byte, truncated, redact bool) string {
+func OutputView(format types.RelayFormat, contentType string, body []byte, truncated, redact bool) (string, MediaInfo) {
 	if len(body) == 0 {
-		return ""
+		return "", MediaInfo{}
 	}
 	mediaType, _, _ := mime.ParseMediaType(contentType)
 	if !strings.HasPrefix(mediaType, "text/event-stream") {
@@ -50,12 +56,12 @@ func OutputView(format types.RelayFormat, contentType string, body []byte, trunc
 	}
 	events := parseEvents(body, truncated)
 	if len(events) == 0 {
-		return ""
+		return "", MediaInfo{}
 	}
 	if result, ok := reassemble(format, events); ok {
-		return encode(result)
+		return encode(result), MediaInfo{}
 	}
-	return encode(eventsView(events))
+	return redactedJSON(encode(eventsView(events)), redact)
 }
 
 // ModelParameters is the JSON text of the model parameters a request body
@@ -78,19 +84,25 @@ func ModelParameters(body []byte) string {
 
 // bodyView is a whole response as JSON text: JSON as its value, other text
 // as a JSON string, binary data as nothing.
-func bodyView(mediaType string, body []byte, redact bool) string {
+func bodyView(mediaType string, body []byte, redact bool) (string, MediaInfo) {
 	isJSON := mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")
 	if isJSON && gjson.ValidBytes(body) {
-		if redact {
-			body, _ = redactMedia(body)
-		}
-		return string(body)
+		return redactedJSON(string(body), redact)
 	}
 	textual := isJSON || strings.HasPrefix(mediaType, "text/") || mediaType == "application/xml" || strings.HasSuffix(mediaType, "+xml")
 	if !textual || !utf8.Valid(body) {
-		return ""
+		return "", MediaInfo{}
 	}
-	return encode(string(body))
+	return encode(string(body)), MediaInfo{}
+}
+
+// redactedJSON drops the inline media of an encoded JSON value.
+func redactedJSON(encoded string, redact bool) (string, MediaInfo) {
+	if !redact || encoded == "" {
+		return encoded, MediaInfo{}
+	}
+	body, info := redactMedia([]byte(encoded))
+	return string(body), info
 }
 
 func encode(value any) string {
@@ -428,93 +440,166 @@ func addResponsesFunctionCall(tools *toolCalls, item gjson.Result) {
 	tool.Arguments = item.Get("arguments").String()
 }
 
-// redactMedia returns a JSON body with every inline base64 payload replaced
-// by a placeholder that names its media type, and the number of payloads
-// replaced.
-func redactMedia(body []byte) ([]byte, int) {
+// mediaPayloadMembers are the members that hold an inline media payload.
+var mediaPayloadMembers = map[string]bool{
+	"url": true, "data": true, "b64_json": true, "file_data": true,
+	"image_url": true, "imageUrl": true,
+}
+
+// mediaWrapperMembers are the members whose object wraps an inline media
+// payload: a chat image part, a Claude source, a Gemini inline data part, a
+// chat audio part or a file part.
+var mediaWrapperMembers = map[string]bool{
+	"image_url": true, "imageUrl": true, "source": true,
+	"inlineData": true, "inline_data": true, "input_audio": true, "file": true,
+}
+
+// mimeMembers name the sibling that declares the media type of a data member.
+var mimeMembers = []string{"media_type", "mimeType", "mime_type", "format"}
+
+// redactMedia returns a JSON body without the parts that carry an inline
+// media payload, and what it removed. Langfuse reads a media field as a URL,
+// a media reference or a base64 data URL, so a part left with a placeholder
+// fails its check and renders as undefined; dropping the part keeps the rest
+// of the body readable.
+func redactMedia(body []byte) ([]byte, MediaInfo) {
 	markers := []string{"base64", "nlineData", "nline_data", "input_audio", "b64_json"}
 	if !slices.ContainsFunc(markers, func(marker string) bool {
 		return bytes.Contains(body, []byte(marker))
 	}) {
-		return body, 0
+		return body, MediaInfo{}
 	}
 	var view bytes.Buffer
 	view.Grow(len(body))
-	replaced := 0
-	writeRedacted(gjson.ParseBytes(body), "", &view, &replaced)
-	if replaced == 0 {
-		return body, 0
+	var info MediaInfo
+	if !writeRedacted(gjson.ParseBytes(body), &view, &info) {
+		// The whole body is one media part: nothing of it is left to show.
+		return []byte("{}"), info
 	}
-	return view.Bytes(), replaced
+	if info.Count == 0 {
+		return body, MediaInfo{}
+	}
+	return view.Bytes(), info
 }
 
-func writeRedacted(value gjson.Result, key string, view *bytes.Buffer, replaced *int) {
+// writeRedacted writes value without the parts that carry an inline media
+// payload; it reports whether the value itself is kept.
+func writeRedacted(value gjson.Result, view *bytes.Buffer, info *MediaInfo) bool {
 	switch {
 	case value.IsObject():
-		mimeMember := ""
-		switch {
-		case value.Get("type").Str == "base64" && value.Get("media_type").Type == gjson.String:
-			mimeMember = "media_type"
-		case key == "inlineData" || key == "inline_data":
-			for _, name := range []string{"mimeType", "mime_type"} {
-				if value.Get(name).Type == gjson.String {
-					mimeMember = name
-				}
-			}
-		case key == "input_audio" && value.Get("format").Type == gjson.String:
-			mimeMember = "format"
+		if size, count := objectMedia(value); count > 0 {
+			info.Count += count
+			info.Bytes += size
+			return false
 		}
 		view.WriteByte('{')
 		first := true
 		value.ForEach(func(name, member gjson.Result) bool {
+			var memberView bytes.Buffer
+			if !writeRedacted(member, &memberView, info) {
+				return true
+			}
 			if !first {
 				view.WriteByte(',')
 			}
 			first = false
 			view.WriteString(name.Raw)
 			view.WriteByte(':')
-			switch {
-			case mimeMember != "" && name.String() == "data" && member.Type == gjson.String:
-				writePlaceholder(view, value.Get(mimeMember).Str, replaced)
-			case name.String() == "b64_json" && member.Type == gjson.String:
-				writePlaceholder(view, "image", replaced)
-			default:
-				writeRedacted(member, name.String(), view, replaced)
-			}
+			view.Write(memberView.Bytes())
 			return true
 		})
 		view.WriteByte('}')
+		return true
 	case value.IsArray():
 		view.WriteByte('[')
 		index := 0
 		value.ForEach(func(_, item gjson.Result) bool {
-			if index > 0 {
-				view.WriteByte(',')
+			var itemView bytes.Buffer
+			if writeRedacted(item, &itemView, info) {
+				if index > 0 {
+					view.WriteByte(',')
+				}
+				index++
+				view.Write(itemView.Bytes())
 			}
-			index++
-			writeRedacted(item, "", view, replaced)
 			return true
 		})
 		view.WriteByte(']')
+		return true
 	case value.Type == gjson.String:
-		if header, data, found := strings.Cut(value.Str, ","); found && data != "" &&
-			strings.HasPrefix(header, "data:") && strings.HasSuffix(header, ";base64") {
-			mimeType, _, _ := strings.Cut(strings.TrimPrefix(header, "data:"), ";")
-			writePlaceholder(view, mimeType, replaced)
-			return
+		if size, ok := dataURLSize(value.Str); ok {
+			info.Count++
+			info.Bytes += size
+			return false
 		}
 		view.WriteString(value.Raw)
+		return true
 	default:
 		view.WriteString(value.Raw)
+		return true
 	}
 }
 
-func writePlaceholder(view *bytes.Buffer, mimeType string, replaced *int) {
-	*replaced++
-	fmt.Fprintf(view, `"[media:%s]"`, strings.Map(func(r rune) rune {
-		if r == '"' || r == '\\' || r < ' ' {
-			return -1
+// objectMedia returns the size and the number of the inline media payloads
+// an object carries itself, or through a member that wraps one. It stays
+// shallow on purpose: a message keeps its text, and only the media part
+// inside it goes.
+func objectMedia(value gjson.Result) (size, count int) {
+	value.ForEach(func(name, member gjson.Result) bool {
+		memberName := name.String()
+		switch {
+		case member.Type == gjson.String && mediaPayloadMembers[memberName]:
+			if payload, ok := mediaPayloadSize(memberName, member.Str, value); ok {
+				size += payload
+				count++
+			}
+		case member.IsObject() && mediaWrapperMembers[memberName]:
+			if wrappedSize, wrappedCount := objectMedia(member); wrappedCount > 0 {
+				size += wrappedSize
+				count += wrappedCount
+			}
 		}
-		return r
-	}, mimeType))
+		return true
+	})
+	return size, count
+}
+
+// mediaPayloadSize returns the decoded size of the media payload a member
+// holds; a data member counts only next to a sibling that declares its type.
+func mediaPayloadSize(name, payload string, parent gjson.Result) (int, bool) {
+	if size, ok := dataURLSize(payload); ok {
+		return size, true
+	}
+	if name == "b64_json" || name == "file_data" {
+		return base64Size(payload), true
+	}
+	if name == "data" && hasMimeMember(parent) {
+		return base64Size(payload), true
+	}
+	return 0, false
+}
+
+func hasMimeMember(value gjson.Result) bool {
+	if value.Get("type").Str == "base64" {
+		return true
+	}
+	for _, name := range mimeMembers {
+		if value.Get(name).Type == gjson.String {
+			return true
+		}
+	}
+	return false
+}
+
+// dataURLSize returns the decoded size of a base64 data URL.
+func dataURLSize(value string) (int, bool) {
+	header, payload, found := strings.Cut(value, ",")
+	if !found || payload == "" || !strings.HasPrefix(header, "data:") || !strings.HasSuffix(header, ";base64") {
+		return 0, false
+	}
+	return base64Size(payload), true
+}
+
+func base64Size(payload string) int {
+	return len(payload)*3/4 - strings.Count(payload[max(0, len(payload)-2):], "=")
 }
