@@ -36,7 +36,25 @@ func TestOutputViewReassemblesStreams(t *testing.T) {
 			stream: "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\"," +
 				"\"function\":{\"name\":\"get\",\"arguments\":\"{\\\"a\\\"\"}}]}}]}\n\n" +
 				"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"1}\"}}]}}]}\n\n",
-			expected: `{"tool_calls":[{"index":0,"id":"call_1","name":"get","arguments":"{\"a\"1}"}]}`,
+			expected: `{"tool_calls":[{"id":"call_1","name":"get","arguments":"{\"a\"1}","type":"function","index":0}]}`,
+		},
+		{
+			name:   "openai tool call without arguments keeps its fields",
+			format: types.RelayFormatOpenAI,
+			stream: "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\"," +
+				"\"function\":{\"name\":\"ping\",\"arguments\":\"\"}}]}}]}\n\n",
+			expected: `{"tool_calls":[{"id":"call_1","name":"ping","arguments":"","type":"function","index":0}]}`,
+		},
+		{
+			name:   "openai parallel tool calls without index",
+			format: types.RelayFormatOpenAI,
+			stream: "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"call_1\"," +
+				"\"function\":{\"name\":\"a\",\"arguments\":\"{}\"}}]}}]}\n\n" +
+				"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"x\\\":1}\"}}]}}]}\n\n" +
+				"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"call_2\"," +
+				"\"function\":{\"name\":\"b\",\"arguments\":\"{}\"}}]}}]}\n\n",
+			expected: `{"tool_calls":[{"id":"call_1","name":"a","arguments":"{}{\"x\":1}","type":"function","index":0},` +
+				`{"id":"call_2","name":"b","arguments":"{}","type":"function","index":1}]}`,
 		},
 		{
 			name:   "claude text and stop reason",
@@ -54,7 +72,7 @@ func TestOutputViewReassemblesStreams(t *testing.T) {
 				"{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"get\"}}\n\n" +
 				"data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":" +
 				"{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"a\\\":1}\"}}\n\n",
-			expected: `{"tool_calls":[{"index":1,"id":"toolu_1","name":"get","arguments":"{\"a\":1}"}]}`,
+			expected: `{"tool_calls":[{"id":"toolu_1","name":"get","arguments":"{\"a\":1}","type":"function","index":1}]}`,
 		},
 		{
 			name:   "gemini parts",
@@ -70,6 +88,21 @@ func TestOutputViewReassemblesStreams(t *testing.T) {
 				"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"," +
 				"\"output\":[{\"content\":[{\"text\":\"part\"}]}]}}\n\n",
 			expected: `{"content":"part","finish_reason":"completed"}`,
+		},
+		{
+			name:   "gemini function call",
+			format: types.RelayFormatGemini,
+			stream: "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":" +
+				"{\"name\":\"get\",\"args\":{\"a\":1}}}]}}]}\n\n",
+			expected: `{"tool_calls":[{"id":"","name":"get","arguments":"{\"a\":1}","type":"function","index":0}]}`,
+		},
+		{
+			name:   "responses function call",
+			format: types.RelayFormatOpenAIResponses,
+			stream: "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[" +
+				"{\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"get\",\"arguments\":\"{\\\"a\\\":1}\"}]}}\n\n",
+			expected: `{"tool_calls":[{"id":"call_1","name":"get","arguments":"{\"a\":1}","type":"function","index":0}],` +
+				`"finish_reason":"completed"}`,
 		},
 		{
 			name:     "unknown events stay as they are",

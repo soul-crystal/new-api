@@ -2,9 +2,9 @@ package langfuse
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"mime"
 	"slices"
 	"strings"
@@ -167,11 +167,66 @@ type completion struct {
 	FinishReason string     `json:"finish_reason,omitempty"`
 }
 
+// toolCall is a tool call in the ChatML shape Langfuse reads. Its id, name
+// and arguments are all required there, and arguments stays a JSON string: a
+// call that leaves one of them out fails the schema, and the console then
+// renders the call without its input.
 type toolCall struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+	Type      string `json:"type"`
 	Index     int    `json:"index"`
-	ID        string `json:"id,omitempty"`
-	Name      string `json:"name,omitempty"`
-	Arguments string `json:"arguments,omitempty"`
+}
+
+// toolCalls collects the tool calls of a stream. A fragment that carries an
+// index names its call; one without an index continues the call before it,
+// or starts a new one when it names a call.
+type toolCalls struct {
+	items   []*toolCall
+	byIndex map[int]*toolCall
+}
+
+func (t *toolCalls) at(index int) *toolCall {
+	if tool, ok := t.byIndex[index]; ok {
+		return tool
+	}
+	tool := &toolCall{Index: index, Type: "function"}
+	t.byIndex[index] = tool
+	t.items = append(t.items, tool)
+	return tool
+}
+
+// follow returns the call of a fragment without an index: a new one when the
+// fragment names a call, the one before it otherwise.
+func (t *toolCalls) follow(named bool) *toolCall {
+	if named || len(t.items) == 0 {
+		next := 0
+		if len(t.items) > 0 {
+			next = t.items[len(t.items)-1].Index + 1
+		}
+		return t.at(next)
+	}
+	return t.items[len(t.items)-1]
+}
+
+// reset drops the calls collected so far, for a final event that carries the
+// whole answer.
+func (t *toolCalls) reset() {
+	t.items, t.byIndex = nil, map[int]*toolCall{}
+}
+
+// sorted returns the collected calls by index.
+func (t *toolCalls) sorted() []toolCall {
+	items := slices.Clone(t.items)
+	slices.SortFunc(items, func(a, b *toolCall) int {
+		return cmp.Compare(a.Index, b.Index)
+	})
+	calls := make([]toolCall, 0, len(items))
+	for _, tool := range items {
+		calls = append(calls, *tool)
+	}
+	return calls
 }
 
 func (c completion) empty() bool {
@@ -183,7 +238,7 @@ func (c completion) empty() bool {
 // recognizes, so that the caller exports the events as they are.
 func reassemble(format types.RelayFormat, events []event) (completion, bool) {
 	var result completion
-	tools := map[int]*toolCall{}
+	tools := &toolCalls{byIndex: map[int]*toolCall{}}
 	recognized := false
 	for _, item := range events {
 		data := gjson.Parse(item.data)
@@ -195,9 +250,9 @@ func reassemble(format types.RelayFormat, events []event) (completion, bool) {
 		case types.RelayFormatClaude:
 			known = claudeDelta(data, &result, tools)
 		case types.RelayFormatGemini:
-			known = geminiDelta(data, &result)
+			known = geminiDelta(data, &result, tools)
 		case types.RelayFormatOpenAIResponses, types.RelayFormatOpenAIResponsesCompaction:
-			known = responsesDelta(data, &result)
+			known = responsesDelta(data, &result, tools)
 		default:
 			known = openAIDelta(data, &result, tools)
 		}
@@ -206,26 +261,26 @@ func reassemble(format types.RelayFormat, events []event) (completion, bool) {
 	if !recognized {
 		return completion{}, false
 	}
-	for _, index := range slices.Sorted(maps.Keys(tools)) {
-		result.ToolCalls = append(result.ToolCalls, *tools[index])
-	}
+	result.ToolCalls = tools.sorted()
 	if result.empty() {
 		return completion{}, false
 	}
 	return result, true
 }
 
-func toolAt(tools map[int]*toolCall, index int) *toolCall {
-	tool, ok := tools[index]
-	if !ok {
-		tool = &toolCall{Index: index}
-		tools[index] = tool
+// openAIToolCall returns the call a chat completion fragment belongs to: the
+// one its index names, or the call before it when the fragment carries no
+// index and only adds arguments.
+func openAIToolCall(tools *toolCalls, call gjson.Result) *toolCall {
+	if index := call.Get("index"); index.Exists() {
+		return tools.at(int(index.Int()))
 	}
-	return tool
+	named := call.Get("id").Exists() || call.Get("function.name").Exists()
+	return tools.follow(named)
 }
 
 // openAIDelta reads one chat completion chunk.
-func openAIDelta(data gjson.Result, result *completion, tools map[int]*toolCall) bool {
+func openAIDelta(data gjson.Result, result *completion, tools *toolCalls) bool {
 	choices := data.Get("choices")
 	if !choices.Exists() {
 		return false
@@ -238,7 +293,7 @@ func openAIDelta(data gjson.Result, result *completion, tools map[int]*toolCall)
 			result.Content += delta.Get("content").String()
 			result.Reasoning += delta.Get("reasoning_content").String()
 			delta.Get("tool_calls").ForEach(func(_, call gjson.Result) bool {
-				tool := toolAt(tools, int(call.Get("index").Int()))
+				tool := openAIToolCall(tools, call)
 				if id := call.Get("id").String(); id != "" {
 					tool.ID = id
 				}
@@ -258,7 +313,7 @@ func openAIDelta(data gjson.Result, result *completion, tools map[int]*toolCall)
 }
 
 // claudeDelta reads one message stream event.
-func claudeDelta(data gjson.Result, result *completion, tools map[int]*toolCall) bool {
+func claudeDelta(data gjson.Result, result *completion, tools *toolCalls) bool {
 	switch data.Get("type").String() {
 	case "message_start":
 		if role := data.Get("message.role").String(); role != "" {
@@ -267,7 +322,7 @@ func claudeDelta(data gjson.Result, result *completion, tools map[int]*toolCall)
 	case "content_block_start":
 		block := data.Get("content_block")
 		if block.Get("type").String() == "tool_use" {
-			tool := toolAt(tools, int(data.Get("index").Int()))
+			tool := tools.at(int(data.Get("index").Int()))
 			tool.ID = block.Get("id").String()
 			tool.Name = block.Get("name").String()
 		}
@@ -279,7 +334,7 @@ func claudeDelta(data gjson.Result, result *completion, tools map[int]*toolCall)
 		case "thinking_delta":
 			result.Reasoning += delta.Get("thinking").String()
 		case "input_json_delta":
-			toolAt(tools, int(data.Get("index").Int())).Arguments += delta.Get("partial_json").String()
+			tools.at(int(data.Get("index").Int())).Arguments += delta.Get("partial_json").String()
 		}
 	case "message_delta":
 		if reason := data.Get("delta.stop_reason").String(); reason != "" {
@@ -291,8 +346,9 @@ func claudeDelta(data gjson.Result, result *completion, tools map[int]*toolCall)
 	return true
 }
 
-// geminiDelta reads one streamGenerateContent chunk.
-func geminiDelta(data gjson.Result, result *completion) bool {
+// geminiDelta reads one streamGenerateContent chunk. A function call part
+// carries its arguments as an object, which Langfuse reads as a JSON string.
+func geminiDelta(data gjson.Result, result *completion, tools *toolCalls) bool {
 	candidates := data.Get("candidates")
 	if !candidates.Exists() {
 		return false
@@ -300,6 +356,12 @@ func geminiDelta(data gjson.Result, result *completion) bool {
 	candidates.ForEach(func(_, candidate gjson.Result) bool {
 		candidate.Get("content.parts").ForEach(func(_, part gjson.Result) bool {
 			result.Content += part.Get("text").String()
+			if call := part.Get("functionCall"); call.Exists() {
+				tool := tools.follow(true)
+				tool.ID = call.Get("id").String()
+				tool.Name = call.Get("name").String()
+				tool.Arguments = call.Get("args").Raw
+			}
 			return true
 		})
 		if reason := candidate.Get("finishReason").String(); reason != "" {
@@ -311,16 +373,24 @@ func geminiDelta(data gjson.Result, result *completion) bool {
 }
 
 // responsesDelta reads one Responses stream event. The completed event
-// carries the whole answer, which replaces the text the deltas added up to.
-func responsesDelta(data gjson.Result, result *completion) bool {
+// carries the whole answer, which replaces what the earlier events added up
+// to.
+func responsesDelta(data gjson.Result, result *completion, tools *toolCalls) bool {
 	switch data.Get("type").String() {
 	case "response.output_text.delta":
 		result.Content += data.Get("delta").String()
 	case "response.reasoning_summary_text.delta":
 		result.Reasoning += data.Get("delta").String()
+	case "response.output_item.done":
+		item := data.Get("item")
+		if item.Get("type").String() != "function_call" {
+			return false
+		}
+		addResponsesFunctionCall(tools, item)
 	case "response.completed":
+		output := data.Get("response.output")
 		var text strings.Builder
-		data.Get("response.output").ForEach(func(_, item gjson.Result) bool {
+		output.ForEach(func(_, item gjson.Result) bool {
 			item.Get("content").ForEach(func(_, part gjson.Result) bool {
 				text.WriteString(part.Get("text").String())
 				return true
@@ -330,6 +400,13 @@ func responsesDelta(data gjson.Result, result *completion) bool {
 		if text.Len() > 0 {
 			result.Content = text.String()
 		}
+		tools.reset()
+		output.ForEach(func(_, item gjson.Result) bool {
+			if item.Get("type").String() == "function_call" {
+				addResponsesFunctionCall(tools, item)
+			}
+			return true
+		})
 		if status := data.Get("response.status").String(); status != "" {
 			result.FinishReason = status
 		}
@@ -337,6 +414,18 @@ func responsesDelta(data gjson.Result, result *completion) bool {
 		return false
 	}
 	return true
+}
+
+// addResponsesFunctionCall adds one Responses function call item, whose
+// arguments are already a JSON string.
+func addResponsesFunctionCall(tools *toolCalls, item gjson.Result) {
+	tool := tools.follow(true)
+	tool.ID = item.Get("call_id").String()
+	if tool.ID == "" {
+		tool.ID = item.Get("id").String()
+	}
+	tool.Name = item.Get("name").String()
+	tool.Arguments = item.Get("arguments").String()
 }
 
 // redactMedia returns a JSON body with every inline base64 payload replaced
